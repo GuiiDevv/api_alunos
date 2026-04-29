@@ -7,7 +7,7 @@ const db = require('./.env/pg')
 router.get('/', async (req, res) => {
   try{
     const result = await db.query('SELECT * FROM alunos ORDER BY id ASC')
-    res.json(result.rows)
+    res.json(result.rows.map(({ password, ...aluno }) => aluno))
   } catch (err) {
     console.error(err)
     res.status(500).send('Erro ao buscar alunos')
@@ -28,40 +28,76 @@ router.get('/:id', async(req, res) => {
   }
 });
 
-router.post('/', autenticar, (req, res) => {
-  if (!req.body.nome) {
-    return res.status(400).json({ error: 'O campo nome e obrigatorio.' })
+router.post('/', autenticar, async (req, res) => {
+  const { name, email, password } = req.body;
+  if (!name || !email) {
+    return res.status(400).send("nome e email sao obrigatorios.");
   }
 
-  const novoAluno = criarAluno(req.body.nome)
-  return res.status(201).json(novoAluno)
-})
+  const query = ` 
+    INSERT INTO alunos (name, email, password)
+    VALUES ($1, $2, $3)
+    RETURNING *;
+  `;
+  try {
+    const result = await db.query(query, [name, email, password]);
+    res.status(201).json(result.rows[0]);
+  } catch (err) {
+    console.error(err); 
+    res.status(500).send("Erro no servidor");
+    }
+  });
 
-router.put('/:id', autenticar, (req, res) => {
-  const idAluno = Number(req.params.id)
+router.put('/:id', autenticar, async (req, res) => {
+  const  {id} = req.params;
+  const { name, email } = req.body;
 
-  if (!req.body.nome) {
-    return res.status(400).json({ error: 'o campo nome e obrigatorio.' })
+  try {
+    const currentAlunoResult = await db.query(
+      'SELECT * FROM alunos WHERE id = $1',
+      [id],
+    );
+    if (currentAlunoResult.rows.length === 0) {
+      return res.status(404).send("tarefa nao encontrada.");
+    }
+
+    const currentAluno = currentAlunoResult.rows[0];
+
+    const newName = name || currentAluno.name;
+    const newEmail = email || currentAluno.email;
+
+    const updateQuery = `
+      UPDATE alunos
+      SET name = $1, email = $2
+      WHERE id = $3
+      RETURNING *;
+    `;
+    const values = [newName, newEmail, id];
+
+    const result = await db.query(updateQuery, values);
+    res.json(result.rows[0]);
+  } catch (err) {
+    console.error(err);
+    res.status(500).send("Erro no servidor");
   }
-
-  const alunoAtualizado = atualizarAluno(idAluno, req.body.nome)
-
-  if (!alunoAtualizado) {
-    return res.status(404).json({ error: 'aluno nao encontrado!' })
-  }
-
-  return res.status(200).json(alunoAtualizado)
-})
+});
 // DELETE
-router.delete('/:id', autenticar, (req, res) => {
+router.delete('/:id', autenticar, async (req, res) => {
   const idAluno = Number(req.params.id)
-  const alunoDeletado = deleteAluno(idAluno)
 
-  if (!alunoDeletado) {
-    return res.status(404).json({ error:'Aluno nao encontrado!' })
+  try {
+    const result = await db.query(
+      "DELETE FROM alunos WHERE id = $1 RETURNING *", [idAluno],
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).send("tarefa nao encontrada.");
+    }
+
+    res.status(204).send();
+  } catch {err} {
+    console.error(err);
+    res.status(500).send("Erro no servidor");
   }
-
-  return res.status(200).send()
-})
-
+});
 module.exports = router
